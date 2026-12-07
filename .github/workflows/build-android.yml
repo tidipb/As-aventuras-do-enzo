@@ -1,36 +1,109 @@
-# This is a basic workflow to help you get started with Actions
 
-name: CI
+name: Compilar APK Android
 
-# Controls when the workflow will run
 on:
-  # Triggers the workflow on push or pull request events but only for the "main" branch
-  push:
-    branches: [ "main" ]
-  pull_request:
-    branches: [ "main" ]
-
-  # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
+  push:
+    branches:
+      - main
 
-# A workflow run is made up of one or more jobs that can run sequentially or in parallel
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: "4.3"
+
 jobs:
-  # This workflow contains a single job called "build"
   build:
-    # The type of runner that the job will run on
+    name: Gerar APK Android
     runs-on: ubuntu-latest
 
-    # Steps represent a sequence of tasks that will be executed as part of the job
     steps:
-      # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
-      - uses: actions/checkout@v4
+      - name: Baixar arquivos do repositório
+        uses: actions/checkout@v4
 
-      # Runs a single command using the runners shell
-      - name: Run a one-line script
-        run: echo Hello, world!
-
-      # Runs a set of commands using the runners shell
-      - name: Run a multi-line script
+      - name: Extrair projeto ZIP
         run: |
-          echo Add other actions to build,
-          echo test, and deploy your project.
+          if [ -f projeto.zip ]; then
+            unzip -o projeto.zip -d .
+          fi
+
+      - name: Verificar projeto Godot
+        run: |
+          test -f project.godot || {
+            echo "ERRO: project.godot não encontrado."
+            exit 1
+          }
+          test -f export_presets.cfg || {
+            echo "ERRO: export_presets.cfg não encontrado."
+            exit 1
+          }
+
+      - name: Instalar Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Instalar ferramentas Android
+        run: |
+          yes | sdkmanager --licenses || true
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "cmdline-tools;latest"
+
+      - name: Baixar Godot 4.3
+        run: |
+          curl -L -o godot.zip \
+            "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip"
+          unzip -o godot.zip
+          mv Godot_v4.3-stable_linux.x86_64 godot
+          chmod +x godot
+
+      - name: Baixar templates Android
+        run: |
+          curl -L -o templates.tpz \
+            "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz"
+          mkdir -p ~/.local/share/godot/export_templates/4.3.stable
+          unzip -o templates.tpz -d templates
+          cp -r templates/templates/. \
+            ~/.local/share/godot/export_templates/4.3.stable/
+
+      - name: Configurar ambiente Android
+        run: |
+          mkdir -p ~/.config/godot
+          cat > ~/.config/godot/editor_settings-4.3.tres <<EOF
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/android_sdk_path = "${ANDROID_HOME}"
+          export/android/java_sdk_path = "${JAVA_HOME}"
+          EOF
+
+      - name: Importar recursos do jogo
+        run: |
+          ./godot --headless --editor --path . --import
+
+      - name: Gerar APK
+        run: |
+          mkdir -p build
+          ./godot --headless --path . \
+            --export-debug "Android APK" \
+            build/As_Aventuras_do_Enzo.apk
+
+      - name: Conferir APK
+        run: |
+          test -s build/As_Aventuras_do_Enzo.apk
+          ls -lh build/As_Aventuras_do_Enzo.apk
+
+      - name: Disponibilizar APK para download
+        uses: actions/upload-artifact@v4
+        with:
+          name: As-Aventuras-do-Enzo-APK
+          path: build/As_Aventuras_do_Enzo.apk
+          if-no-files-found: error
+          retention-days: 30
