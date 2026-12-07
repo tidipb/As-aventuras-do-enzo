@@ -1,95 +1,110 @@
+
 name: Compilar APK Android
 
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
+  push:
+    branches:
+      - main
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   GODOT_VERSION: "4.3"
 
 jobs:
   build:
+    name: Gerar APK Android
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
 
-      # Atalho para quem usa só o celular: se existir "projeto.zip" na raiz,
-      # ele é descompactado, os arquivos são salvos no repositório e o zip é removido.
-      - name: Descompactar projeto.zip (se existir)
+    steps:
+      - name: Baixar arquivos do repositório
+        uses: actions/checkout@v4
+
+      - name: Extrair projeto ZIP
         run: |
           if [ -f projeto.zip ]; then
-            unzip -o projeto.zip
-            rm projeto.zip
-            git config user.name "github-actions"
-            git config user.email "actions@github.com"
-            git add -A
-            git commit -m "Atualiza projeto a partir de projeto.zip" || true
-            git push || true
+            unzip -o projeto.zip -d .
           fi
 
-      - name: Verificar projeto
+      - name: Verificar projeto Godot
         run: |
-          test -f project.godot || (echo "project.godot nao encontrado na raiz do repositorio" && exit 1)
+          test -f project.godot || {
+            echo "ERRO: project.godot não encontrado."
+            exit 1
+          }
+          test -f export_presets.cfg || {
+            echo "ERRO: export_presets.cfg não encontrado."
+            exit 1
+          }
 
-      - uses: actions/setup-java@v4
+      - name: Instalar Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Instalar pacotes do Android SDK
+      - name: Instalar ferramentas Android
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platform-tools" "build-tools;34.0.0" "platforms;android-34" "cmdline-tools;latest" "cmake;3.10.2.4988404" "ndk;23.2.8568313"
+          yes | sdkmanager --licenses || true
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "cmdline-tools;latest"
 
-      - name: Baixar Godot e templates de exportação
+      - name: Baixar Godot 4.3
         run: |
-          curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
-          curl -fsSL -o templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
-          unzip -q godot.zip
-          mv Godot_v${GODOT_VERSION}-stable_linux.x86_64 godot
+          curl -L -o godot.zip \
+            "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip"
+          unzip -o godot.zip
+          mv Godot_v4.3-stable_linux.x86_64 godot
           chmod +x godot
-          mkdir -p ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
-          unzip -q templates.tpz -d tpl
-          mv tpl/templates/* ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
 
-      - name: Configurar Godot para Android
+      - name: Baixar templates Android
+        run: |
+          curl -L -o templates.tpz \
+            "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz"
+          mkdir -p ~/.local/share/godot/export_templates/4.3.stable
+          unzip -o templates.tpz -d templates
+          cp -r templates/templates/. \
+            ~/.local/share/godot/export_templates/4.3.stable/
+
+      - name: Configurar ambiente Android
         run: |
           mkdir -p ~/.config/godot
-          cat > ~/.config/godot/editor_settings-4.3.tres <<EOT
+          cat > ~/.config/godot/editor_settings-4.3.tres <<EOF
           [gd_resource type="EditorSettings" format=3]
-
           [resource]
           export/android/android_sdk_path = "${ANDROID_HOME}"
           export/android/java_sdk_path = "${JAVA_HOME}"
-          EOT
-          keytool -genkeypair -v -keystore debug.keystore -alias androiddebugkey -keypass android -storepass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$PWD/debug.keystore" >> $GITHUB_ENV
-          echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey" >> $GITHUB_ENV
-          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android" >> $GITHUB_ENV
+          EOF
 
-      - name: Importar recursos
-        run: ./godot --headless --import || true
+      - name: Importar recursos do jogo
+        run: |
+          ./godot --headless --editor --path . --import
 
-      - name: Exportar APK de teste (debug)
+      - name: Gerar APK
         run: |
           mkdir -p build
-          ./godot --headless --export-debug "Android APK" build/As_Aventuras_do_Enzo.apk
-          ls -la build
+          ./godot --headless --path . \
+            --export-debug "Android APK" \
+            build/As_Aventuras_do_Enzo.apk
 
-      - uses: actions/upload-artifact@v4
+      - name: Conferir APK
+        run: |
+          test -s build/As_Aventuras_do_Enzo.apk
+          ls -lh build/As_Aventuras_do_Enzo.apk
+
+      - name: Disponibilizar APK para download
+        uses: actions/upload-artifact@v4
         with:
-          name: As_Aventuras_do_Enzo_APK
+          name: As-Aventuras-do-Enzo-APK
           path: build/As_Aventuras_do_Enzo.apk
-
-      - name: Publicar Release (apenas em tags v*)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: build/As_Aventuras_do_Enzo.apk
+          if-no-files-found: error
+          retention-days: 30
+          
